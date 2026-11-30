@@ -1,0 +1,1 @@
+import {access} from 'node:fs/promises';for(const f of ['public/index.html','public/app.js','public/styles.css','netlify/functions/dashboard.mjs'])await access(f);console.log('Static production assets ready in public/.');
