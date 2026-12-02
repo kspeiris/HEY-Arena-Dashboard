@@ -14,6 +14,18 @@ function cell_(value,tz) {
   if(!p) return '';
   return Date.UTC(+p[1],+p[2]-1,+p[3],+p[4],+p[5],+p[6],+p[7])/86400000+25569;
 }
+function communicatorOptions_(sheet, headerIndex) {
+  const out = [], seen = {};
+  const add = value => { const s=String(value == null ? '' : value).trim(); if(s && !seen[s.toLowerCase()]) { seen[s.toLowerCase()]=true; out.push(s); } };
+  const rules = sheet.getRange(1, headerIndex + 1, Math.max(1, sheet.getLastRow()), 1).getDataValidations();
+  rules.forEach(row => row.forEach(rule => {
+    if(!rule) return;
+    const criteria = rule.getCriteriaType(), args = rule.getCriteriaValues() || [];
+    if(String(criteria) === 'VALUE_IN_LIST' && args[0]) args[0].forEach(add);
+    if(String(criteria) === 'VALUE_IN_RANGE' && args[0]) args[0].getDisplayValues().forEach(r => r.forEach(add));
+  }));
+  return out;
+}
 function doPost(e) {
   try {
     const props=PropertiesService.getScriptProperties();
@@ -24,7 +36,7 @@ function doPost(e) {
     const id=props.getProperty('SPREADSHEET_ID')||'';
     if(!/^[\w-]{15,}$/.test(id)) return json_({ok:false,error:'NOT_CONFIGURED'});
     const overrides=JSON.parse(props.getProperty('SHEET_TABS_JSON')||'{}');
-    const book=SpreadsheetApp.openById(id), tz=book.getSpreadsheetTimeZone(), sheets=book.getSheets(), tabs={};
+    const book=SpreadsheetApp.openById(id), tz=book.getSpreadsheetTimeZone(), sheets=book.getSheets(), tabs={}, communicators=[], metadata={validationAvailable:true};
     for(const k of Object.keys(TABS)) {
       const name=typeof overrides[k]==='string'?overrides[k]:TABS[k];
       const sheet=sheets.find(s=>s.getName()===name)||sheets.find(s=>s.getName().trim()===name.trim());
@@ -33,12 +45,15 @@ function doPost(e) {
       if(!nr||!nc) {tabs[k]=[]; continue;}
       
       const grid=sheet.getRange(1,1,nr,nc).getValues();
+      const communicatorIndex=grid[0].findIndex(h=>String(h).trim().toLowerCase()==='communicator');
+      if(communicatorIndex>=0) { try { communicatorOptions_(sheet, communicatorIndex).forEach(v=>{if(communicators.indexOf(v)<0)communicators.push(v);}); } catch (_) { metadata.validationAvailable=false; } }
       const indexes=grid[0].map((h,i)=>FIELDS.has(String(h).trim().toLowerCase().replace(/\s+/g,' '))?i:-1).filter(i=>i>=0);
       // Preserve source row numbers, but omit unused fields such as detailed KYC answers.
       tabs[k]=grid.map(row=>indexes.map(i=>cell_(row[i],tz)));
     }
     if(!Object.prototype.hasOwnProperty.call(tabs,'master')||!Object.prototype.hasOwnProperty.call(tabs,'campaign')) return json_({ok:false,error:'MASTER_TAB_MISSING'});
-    return json_({ok:true,version:1,tabs});
+    if(!communicators.length) { metadata.fallback=true; Object.keys(tabs).forEach(k=>{const rows=tabs[k]; if(rows.length){const i=rows[0].findIndex(h=>String(h).trim().toLowerCase()==='communicator'); if(i>=0)rows.slice(1).forEach(r=>{const v=String(r[i]||'').trim();if(v&&communicators.indexOf(v)<0)communicators.push(v);});}}); }
+    return json_({ok:true,version:2,tabs,communicators,metadata});
   } catch (_) { return json_({ok:false,error:'SHEET_READ_FAILED'}); }
 }
 // Run once from the editor to authorize spreadsheet access. No data or secrets are logged.
